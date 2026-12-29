@@ -4,7 +4,7 @@
 
 SOC home lab: brute-force detection with Wazuh.
 
-> **Status:** Stage 1 (isolated lab) built and isolation-tested. Stages 2 and 3 are not implemented yet.
+> **Status:** Stage 1 (isolated lab) done. Stage 2 in progress: Wazuh server installed and reachable. Agent, Sysmon and the detection are next. Stage 3 is not started.
 
 ## Goal
 
@@ -15,7 +15,7 @@ Build a small, isolated Security Operations Center lab where I can attack a mach
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Isolated lab with 3 virtual machines | Built, documentation in progress |
-| 2 | Wazuh SIEM + Sysmon + one proven detection (brute force, MITRE ATT&CK T1110) | Planned |
+| 2 | Wazuh SIEM + Sysmon + one proven detection (brute force, MITRE ATT&CK T1110) | In progress: Wazuh server installed |
 | 3 | SOC automation (Shuffle, TheHive, VirusTotal) | Planned |
 
 ## Architecture
@@ -26,7 +26,7 @@ Build a small, isolated Security Operations Center lab where I can attack a mach
 
 | VM | Role | IP (host-only) |
 |---|---|---|
-| Ubuntu Server | SIEM server (Wazuh, Stage 2) | 192.168.56.101 |
+| Ubuntu Server | SIEM server (Wazuh 5.0, all-in-one) | 192.168.56.101 |
 | Windows 10 Pro | Target | 192.168.56.103 |
 | Kali Linux | Attacker | 192.168.56.102 |
 
@@ -45,7 +45,7 @@ Build a small, isolated Security Operations Center lab where I can attack a mach
 | `ping 192.168.56.101` from Windows and Kali | Reply | 4/4 received, 0% loss on both |
 | `ping 8.8.8.8` from each of the 3 VMs | Fail | No reply on any of the 3 |
 
-Scope of this test: a host-only network still lets the host computer talk to the VMs. I have not yet tested whether the VMs can reach my home router.
+Scope of this test: it proves the VMs have no route to the internet. Reaching the host computer over this network was not part of the test (see Problems and fixes).
 
 **Windows**
 
@@ -59,10 +59,59 @@ Scope of this test: a host-only network still lets the host computer talk to the
 
 ![Ubuntu](images/ping-ubuntu.png)
 
+## Stage 2: Wazuh server
+
+Wazuh 5.0 installed in all-in-one mode (manager, indexer and dashboard on the same VM).
+
+| Item | Value |
+|---|---|
+| OS | Ubuntu Server 26.04.1 LTS |
+| Resources | 8 GB RAM, 4 vCPUs, 60 GB disk (the LVM root volume was extended to use the whole disk) |
+| Install | `curl -sO https://packages.wazuh.com/production/5.x/installation-assistant/wazuh-install-5.0.0.sh && sudo bash ./wazuh-install-5.0.0.sh -a -id` |
+| Check | `wazuh-manager`, `wazuh-indexer` and `wazuh-dashboard` all `active (running)` |
+| Access | `https://192.168.56.101` from the host, over the host-only network |
+
+The VM's NAT adapter was on only for the installation (package download) and is off again, so the lab is isolated. The dashboard opens with the NAT adapter disabled.
+
+![Wazuh dashboard](images/wazuh-dashboard.png)
+
+*Wazuh dashboard after the first login. No agents are registered yet, which is expected: the Windows agent comes next.*
+
 ## Problems and fixes
 
 | Problem | Cause | Fix |
 |---|---|---|
 | Antivirus flagged the Kali download | Kali ships with penetration testing tools, a common false positive | Confirmed it came from the official site before allowing it |
+| Stage 2: the host computer could not reach the Ubuntu VM over the host-only network | Broken VirtualBox host-only network driver on Windows | Reinstalled VirtualBox and recreated the host-only adapter (full investigation below) |
+| `ssh` refused the connection after a reboot | The SSH service was not running (Ubuntu starts it on demand) | `sudo systemctl enable --now ssh` |
+
+### Investigation: host could not reach the VMs
+
+**Symptom.** From the Windows host, `ping 192.168.56.101` and `ssh` to the Ubuntu VM timed out, later "destination host unreachable". From the VM, `ping 192.168.56.1` (the host) had 100% loss. The VMs still reached each other, and the VM's NAT adapter reached the internet.
+
+**What I checked, in order:**
+
+| # | Hypothesis | Test | Result |
+|---|---|---|---|
+| 1 | VM attached to the wrong host-only network | VM Settings, Network, Adapter 1: attachment, adapter name, list of host-only adapters | Correct: only one host-only adapter exists, and the VM uses it |
+| 2 | Virtual cable disconnected | Checked "Cable Connected", then unplugged and replugged it | Already connected, no change |
+| 3 | Host adapter stuck | Disabled and re-enabled "Ethernet 2" in Windows | No change |
+| 4 | Wrong IP on the host | `ipconfig`, `Get-NetIPAddress`, `VBoxManage list hostonlyifs` | Correct: 192.168.56.1/24 |
+| 5 | Windows Firewall | Turned all profiles off for one test, then back on | Still failed, so not the firewall |
+| 6 | Do the packets reach the VM? | `sudo tcpdump -ni enp0s3 icmp or arp` on the VM while pinging from the host | Nothing from 192.168.56.1 arrived. Only VirtualBox's DHCP server (192.168.56.100) was seen |
+| 7 | Missing route on Windows | `Get-NetRoute`, `Find-NetRoute` | The 192.168.56.0/24 route existed on "Ethernet 2" |
+| 8 | Ping leaving through the right adapter? | `ping -S 192.168.56.1 192.168.56.101` | Host answered itself with "destination host unreachable": its ARP requests never got an answer |
+| 9 | VPN filter on the adapter | `Get-NetAdapterBinding` showed "ExpressVPN Packet Filter" bound; disabled it, then stopped the VPN service | No change, so not the VPN |
+| 10 | Broken VirtualBox network driver | VirtualBox Repair | After repair the adapter disappeared and `VBoxManage hostonlyif create` failed with "Could not find Host Interface Networking driver" |
+
+**Conclusion.** IPs, route, firewall and VM settings were all correct, and the packets died between the Windows adapter and VirtualBox. That left the host-only driver itself. The Repair confirmed it: the driver was missing.
+
+**Fix.** Uninstalled VirtualBox, rebooted, reinstalled it with "VirtualBox Host-Only Networking" selected, recreated the host-only adapter with 192.168.56.1/24 and reattached Adapter 1 of all three VMs. Result: `ping 192.168.56.101` from the host, 4/4 replies. The VMs and their disks were not affected.
+
+**Workaround used while investigating.** NAT port forwarding on the Ubuntu VM's second adapter: host `127.0.0.1:2222` to guest port 22 for SSH, and `127.0.0.1:8443` to guest port 443 for the Wazuh dashboard. It is no longer needed.
+
+### Network design decision
+
+The Wazuh installer needs to download packages, so the Ubuntu VM has a second NAT adapter that is on **only during installation**. It is disabled afterwards to restore the isolation proven above. The Windows and Kali VMs stay host-only the whole time.
 
 > Everything here runs on my own virtual machines. Do not use these techniques on systems you do not own or have permission to test.
