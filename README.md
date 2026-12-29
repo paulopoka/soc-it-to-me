@@ -4,7 +4,7 @@
 
 SOC home lab: brute-force detection with Wazuh.
 
-> **Status:** Stage 1 (isolated lab) done. Stage 2 in progress: Wazuh server installed and reachable. Agent, Sysmon and the detection are next. Stage 3 is not started.
+> **Status:** Stage 1 (isolated lab) done. Stage 2 in progress: Wazuh server, Windows agent and Sysmon are working and sending events. The Hydra attack and the brute-force detection are next. Stage 3 is not started.
 
 ## Goal
 
@@ -15,7 +15,7 @@ Build a small, isolated Security Operations Center lab where I can attack a mach
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Isolated lab with 3 virtual machines | Built, documentation in progress |
-| 2 | Wazuh SIEM + Sysmon + one proven detection (brute force, MITRE ATT&CK T1110) | In progress: Wazuh server installed |
+| 2 | Wazuh SIEM + Sysmon + one proven detection (brute force, MITRE ATT&CK T1110) | In progress: server, agent and Sysmon working; attack and detection next |
 | 3 | SOC automation (Shuffle, TheHive, VirusTotal) | Planned |
 
 ## Architecture
@@ -27,7 +27,7 @@ Build a small, isolated Security Operations Center lab where I can attack a mach
 | VM | Role | IP (host-only) |
 |---|---|---|
 | Ubuntu Server | SIEM server (Wazuh 5.0, all-in-one) | 192.168.56.101 |
-| Windows 10 Pro | Target | 192.168.56.103 |
+| Windows 10 Pro | Target (Wazuh agent + Sysmon) | 192.168.56.103 |
 | Kali Linux | Attacker | 192.168.56.102 |
 
 ## How I built it
@@ -76,6 +76,56 @@ The VM's NAT adapter was on only for the installation (package download) and is 
 ![Wazuh dashboard](images/wazuh-dashboard.png)
 
 *Wazuh dashboard after the first login. No agents are registered yet, which is expected: the Windows agent comes next.*
+
+## Stage 2: Windows agent
+
+The Windows VM has no internet access (on purpose), so the agent installer reaches it through the Ubuntu VM:
+
+1. On the host: download the Wazuh agent `.msi` (the dashboard's *Deploy new agent* page generates the exact command and an enrollment token).
+2. Copy it to the Ubuntu VM with `scp`.
+3. On Ubuntu: serve the folder with `python3 -m http.server 8000`.
+4. On Windows: download it from `http://192.168.56.101:8000/` and install it with `msiexec` (agent name `windows-alvo`, manager `192.168.56.101`), then `NET START Wazuh`.
+
+The enrollment token is created in the dashboard (default lifetime: 1 day) and is not stored in this repository. The temporary files on Ubuntu were deleted afterwards.
+
+![Agent active in the dashboard](images/wazuh-agente-ativo.png)
+
+*Endpoints summary: agent `windows-alvo` (192.168.56.103, Windows 10 Pro, version 5.0.0) is active.*
+
+![Wazuh overview with one agent](images/wazuh-dashboard-1-agente.png)
+
+*Overview now reports "1 of 1 agents active". The first panels already fill in with Windows data (configuration assessment, file integrity monitoring).*
+
+![Wazuh agent service started](images/agente-windows-iniciado.png)
+
+## Stage 2: Sysmon
+
+Sysmon adds detailed process, network and DNS events to the Windows logs. I installed it with the community configuration from SwiftOnSecurity, delivered the same way as the agent (host, `scp`, `http.server`, Windows).
+
+The Wazuh agent only reads the Application, Security and System channels by default, so I added the Sysmon channel to the agent's `ossec.conf` (`C:\Program Files (x86)\ossec-agent\ossec.conf`) and restarted the agent:
+
+```xml
+<localfile>
+  <location>Microsoft-Windows-Sysmon/Operational</location>
+  <log_format>eventchannel</log_format>
+</localfile>
+```
+
+**Check 1, on Windows:** after opening Notepad, `Get-WinEvent -LogName Microsoft-Windows-Sysmon/Operational -MaxEvents 3` returns Sysmon events: ID 1 (process create) and ID 22 (DNS query).
+
+![Sysmon events on Windows](images/sysmon-eventos-windows.png)
+
+**Check 2, in Wazuh:** the Threat Hunting page shows findings from the Sysmon events, mapped to MITRE ATT&CK (Account Discovery, Create or Modify System Process). All are low severity. Two come from the Sysmon installation itself. The other two are `net.exe` runs by the SYSTEM account that I did not start and did not investigate further; none is an attack.
+
+![Sysmon findings](images/wazuh-sysmon-findings.png)
+
+![Top rules and MITRE techniques](images/wazuh-sysmon-regras-mitre.png)
+
+### Data flow
+
+![Wazuh data flow](images/wazuh-fluxo.png)
+
+*Labels in Portuguese. The agent sends events to the manager, which applies rules; the indexer stores them and the dashboard shows them. The dashed arrow (attack) is the next step.*
 
 ## Problems and fixes
 

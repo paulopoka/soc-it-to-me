@@ -4,7 +4,7 @@
 
 Laboratório de SOC em casa: detecção de força bruta com Wazuh.
 
-> **Status:** Stage 1 (laboratório isolado) concluído. Stage 2 em andamento: servidor Wazuh instalado e acessível. Agente, Sysmon e a detecção são os próximos passos. O Stage 3 não foi iniciado.
+> **Status:** Stage 1 (laboratório isolado) concluído. Stage 2 em andamento: servidor Wazuh, agente do Windows e Sysmon funcionando e enviando eventos. O ataque com Hydra e a detecção de força bruta são os próximos passos. O Stage 3 não foi iniciado.
 
 ## Objetivo
 
@@ -15,7 +15,7 @@ Montar um pequeno Security Operations Center isolado, onde posso atacar uma máq
 | Stage | Escopo | Status |
 |---|---|---|
 | 1 | Laboratório isolado com 3 máquinas virtuais | Montado, documentação em andamento |
-| 2 | Wazuh SIEM + Sysmon + uma detecção comprovada (força bruta, MITRE ATT&CK T1110) | Em andamento: servidor Wazuh instalado |
+| 2 | Wazuh SIEM + Sysmon + uma detecção comprovada (força bruta, MITRE ATT&CK T1110) | Em andamento: servidor, agente e Sysmon funcionando; ataque e detecção a seguir |
 | 3 | Automação de SOC (Shuffle, TheHive, VirusTotal) | Planejado |
 
 ## Arquitetura
@@ -27,7 +27,7 @@ Montar um pequeno Security Operations Center isolado, onde posso atacar uma máq
 | VM | Função | IP (host-only) |
 |---|---|---|
 | Ubuntu Server | Servidor SIEM (Wazuh 5.0, all-in-one) | 192.168.56.101 |
-| Windows 10 Pro | Alvo | 192.168.56.103 |
+| Windows 10 Pro | Alvo (agente Wazuh + Sysmon) | 192.168.56.103 |
 | Kali Linux | Atacante | 192.168.56.102 |
 
 ## Como montei
@@ -76,6 +76,56 @@ A placa NAT da VM ficou ligada só durante a instalação (download dos pacotes)
 ![Dashboard do Wazuh](images/wazuh-dashboard.png)
 
 *Dashboard do Wazuh após o primeiro login. Ainda não há agentes registrados, o que é esperado: o agente do Windows vem em seguida.*
+
+## Stage 2: agente do Windows
+
+A VM Windows não tem acesso à internet (de propósito), então o instalador do agente chega até ela pela VM Ubuntu:
+
+1. No host: baixar o `.msi` do agente Wazuh (a página *Deploy new agent* do dashboard gera o comando exato e um token de inscrição).
+2. Copiar para a VM Ubuntu com `scp`.
+3. No Ubuntu: servir a pasta com `python3 -m http.server 8000`.
+4. No Windows: baixar de `http://192.168.56.101:8000/` e instalar com `msiexec` (nome do agente `windows-alvo`, manager `192.168.56.101`), depois `NET START Wazuh`.
+
+O token de inscrição é criado no dashboard (validade padrão: 1 dia) e não fica guardado neste repositório. Os arquivos temporários no Ubuntu foram apagados depois.
+
+![Agente ativo no dashboard](images/wazuh-agente-ativo.png)
+
+*Endpoints summary: o agente `windows-alvo` (192.168.56.103, Windows 10 Pro, versão 5.0.0) está ativo.*
+
+![Overview do Wazuh com um agente](images/wazuh-dashboard-1-agente.png)
+
+*O Overview agora mostra "1 of 1 agents active". Os primeiros painéis já se preenchem com dados do Windows (avaliação de configuração, monitoramento de integridade de arquivos).*
+
+![Serviço do agente Wazuh iniciado](images/agente-windows-iniciado.png)
+
+## Stage 2: Sysmon
+
+O Sysmon acrescenta aos logs do Windows eventos detalhados de processos, rede e DNS. Instalei com a configuração da comunidade do SwiftOnSecurity, entregue do mesmo jeito que o agente (host, `scp`, `http.server`, Windows).
+
+Por padrão o agente Wazuh lê só os canais Application, Security e System, então adicionei o canal do Sysmon ao `ossec.conf` do agente (`C:\Program Files (x86)\ossec-agent\ossec.conf`) e reiniciei o agente:
+
+```xml
+<localfile>
+  <location>Microsoft-Windows-Sysmon/Operational</location>
+  <log_format>eventchannel</log_format>
+</localfile>
+```
+
+**Verificação 1, no Windows:** depois de abrir o Bloco de Notas, `Get-WinEvent -LogName Microsoft-Windows-Sysmon/Operational -MaxEvents 3` retorna eventos do Sysmon: ID 1 (criação de processo) e ID 22 (consulta DNS).
+
+![Eventos do Sysmon no Windows](images/sysmon-eventos-windows.png)
+
+**Verificação 2, no Wazuh:** a página Threat Hunting mostra achados gerados pelos eventos do Sysmon, mapeados para o MITRE ATT&CK (Account Discovery, Create or Modify System Process). Todos de severidade baixa. Dois vêm da própria instalação do Sysmon. Os outros dois são execuções do `net.exe` pela conta SYSTEM que eu não iniciei e não investiguei mais a fundo; nenhum é ataque.
+
+![Achados do Sysmon](images/wazuh-sysmon-findings.png)
+
+![Principais regras e técnicas MITRE](images/wazuh-sysmon-regras-mitre.png)
+
+### Fluxo dos dados
+
+![Fluxo de dados do Wazuh](images/wazuh-fluxo.png)
+
+*O agente envia os eventos ao manager, que aplica as regras; o indexer guarda e o dashboard mostra. A seta tracejada (ataque) é o próximo passo.*
 
 ## Problemas e soluções
 
