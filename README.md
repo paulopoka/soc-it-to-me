@@ -2,6 +2,8 @@
 
 **English** | [Português](README.pt-BR.md)
 
+![Wazuh](https://img.shields.io/badge/SIEM-Wazuh%205.0-005792) ![Sysmon](https://img.shields.io/badge/Telemetry-Sysmon-5c2d91) ![VirtualBox](https://img.shields.io/badge/Virtualization-VirtualBox-183a61) ![Kali](https://img.shields.io/badge/Attack-Kali%20%7C%20Hydra-367588) ![MITRE](https://img.shields.io/badge/MITRE%20ATT%26CK-T1110-b22222)
+
 SOC home lab: brute-force detection with Wazuh.
 
 > **Status:** Stage 1 (isolated lab) done. Stage 2 done: Wazuh server, Windows agent, Sysmon, a Hydra brute-force attack and confirmed detection (MITRE ATT&CK T1110). Stage 3 is not started.
@@ -10,19 +12,42 @@ SOC home lab: brute-force detection with Wazuh.
 
 Build a small, isolated Security Operations Center lab where I can attack a machine, collect its logs and detect the attack.
 
+## Skills demonstrated
+
+- **SIEM administration:** installing and operating Wazuh 5.0 (manager, indexer and dashboard).
+- **Windows log analysis:** reading security events (Event ID 4625) and enriching them with Sysmon.
+- **MITRE ATT&CK:** mapping real telemetry to techniques (T1110 Brute Force, T1078 Valid Accounts).
+- **Network security:** segmentation and isolation of the environment (host-only network, no internet).
+- **Attack simulation:** reconnaissance with Nmap and brute force with Hydra against RDP.
+- **Methodical troubleshooting:** layer-by-layer network diagnosis (see [Investigation](#investigation-host-could-not-reach-the-vms)).
+
+## Table of contents
+
+- [Goal](#goal)
+- [Skills demonstrated](#skills-demonstrated)
+- [Roadmap](#roadmap)
+- [Architecture](#architecture)
+- [How I built it](#how-i-built-it)
+- [Isolation test](#isolation-test)
+- [Stage 2: Wazuh server](#stage-2-wazuh-server)
+- [Stage 2: Windows agent](#stage-2-windows-agent)
+- [Stage 2: Sysmon](#stage-2-sysmon)
+- [Stage 2: brute-force attack and detection](#stage-2-brute-force-attack-and-detection-mitre-attck-t1110)
+- [Problems and fixes](#problems-and-fixes)
+
 ## Roadmap
 
 | Stage | Scope | Status |
 |---|---|---|
-| 1 | Isolated lab with 3 virtual machines | Built, documentation in progress |
+| 1 | Isolated lab with 3 virtual machines | Done |
 | 2 | Wazuh SIEM + Sysmon + one proven detection (brute force, MITRE ATT&CK T1110) | Done |
 | 3 | SOC automation (Shuffle, TheHive, VirusTotal) | Planned |
 
 ## Architecture
 
-![Target architecture](images/soc-lab-diagrama.png)
+![Target architecture](images/soc-lab-diagrama-en.png)
 
-*Target design (labels in Portuguese). The attack, log shipping and alert shown here belong to Stage 2.*
+*Target design. The attack, log shipping and alert shown here belong to Stage 2.*
 
 | VM | Role | IP (host-only) |
 |---|---|---|
@@ -166,7 +191,21 @@ Wazuh's Threat Hunting module grouped the failed logon attempts and automaticall
 
 *Wazuh automatically mapped the attack to `wazuh.rule.mitre.technique.id: T1110` (Brute Force) and `T1078` (Valid Accounts), with the Initial Access, Persistence, Privilege Escalation and Credential Access tactics.*
 
-**Result:** the Stage 2 goal was reached — a real RDP brute-force attack was correctly collected by the agent, processed by the manager, and shown on the dashboard, already mapped to the right MITRE ATT&CK technique, with no custom rule needed.
+**Why does this become T1110?** Each failed Windows logon generates an Event ID 4625. A single failure is normal noise; what defines brute force is the *pattern*: several 4625s against the same account, from the same source, in a short window. The Wazuh rule that fires ("Logon failed - testuser") already carries the MITRE mapping, so technique T1110 showed up without me writing any custom rule — the detection came out of the box in the default installation.
+
+**Result (numbers):** 4 passwords tried by Hydra → **7 correlated 4625 events** in Wazuh → automatically classified as **T1110 (Brute Force)** and **T1078 (Valid Accounts)**, with the source correctly attributed to Kali (`192.168.56.102`) and target `windows-alvo`. Stage 2 goal reached: a real attack collected by the agent, processed by the manager and shown on the dashboard, already mapped to the right technique.
+
+### Alert triage (analyst view)
+
+Building the detection is half of SOC work; the other half is knowing what to do when the alert fires. How I would handle this alert on the job:
+
+| Question | Answer in this case |
+|---|---|
+| **What does the alert mean?** | Several failed logons (4625) against `testuser`, from the same source, within seconds — a classic brute-force pattern (T1110). |
+| **Is it a true positive?** | Yes. Source `192.168.56.102` (Kali), not a legitimate workstation; the volume and cadence don't match a user mistyping a password. |
+| **Did the attack succeed?** | Check for a **4624 (successful logon)** of `testuser` from the same IP right after the failures. If present, the account was compromised (confirmed T1078). |
+| **What would the response be?** | Block the source IP at the firewall, disable/reset the `testuser` account, and check other hosts' logs for the same IP (sign of lateral movement). |
+| **How to prevent it?** | Account lockout policy after N attempts, MFA on RDP (or RDP behind a VPN), and never expose 3389 to an open network. |
 
 ## Problems and fixes
 

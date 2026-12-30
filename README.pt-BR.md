@@ -2,6 +2,8 @@
 
 [English](README.md) | **Português**
 
+![Wazuh](https://img.shields.io/badge/SIEM-Wazuh%205.0-005792) ![Sysmon](https://img.shields.io/badge/Telemetria-Sysmon-5c2d91) ![VirtualBox](https://img.shields.io/badge/Virtualiza%C3%A7%C3%A3o-VirtualBox-183a61) ![Kali](https://img.shields.io/badge/Ataque-Kali%20%7C%20Hydra-367588) ![MITRE](https://img.shields.io/badge/MITRE%20ATT%26CK-T1110-b22222)
+
 Laboratório de SOC em casa: detecção de força bruta com Wazuh.
 
 > **Status:** Stage 1 (laboratório isolado) concluído. Stage 2 concluído: servidor Wazuh, agente do Windows, Sysmon, ataque de força bruta com Hydra e detecção confirmada (MITRE ATT&CK T1110). O Stage 3 não foi iniciado.
@@ -10,11 +12,34 @@ Laboratório de SOC em casa: detecção de força bruta com Wazuh.
 
 Montar um pequeno Security Operations Center isolado, onde posso atacar uma máquina, coletar os logs e detectar o ataque.
 
+## Habilidades demonstradas
+
+- **Administração de SIEM:** instalação e operação do Wazuh 5.0 (manager, indexer e dashboard).
+- **Análise de logs do Windows:** leitura de eventos de segurança (Event ID 4625) e enriquecimento com Sysmon.
+- **MITRE ATT&CK:** mapeamento de telemetria real a técnicas (T1110 Brute Force, T1078 Valid Accounts).
+- **Segurança de rede:** segmentação e isolamento do ambiente (rede host-only, sem internet).
+- **Simulação de ataque:** reconhecimento com Nmap e força bruta com Hydra contra RDP.
+- **Troubleshooting metódico:** diagnóstico de rede camada por camada (ver [Investigação](#investigação-o-host-não-alcançava-as-vms)).
+
+## Índice
+
+- [Objetivo](#objetivo)
+- [Habilidades demonstradas](#habilidades-demonstradas)
+- [Roteiro](#roteiro)
+- [Arquitetura](#arquitetura)
+- [Como montei](#como-montei)
+- [Teste de isolamento](#teste-de-isolamento)
+- [Stage 2: servidor Wazuh](#stage-2-servidor-wazuh)
+- [Stage 2: agente do Windows](#stage-2-agente-do-windows)
+- [Stage 2: Sysmon](#stage-2-sysmon)
+- [Stage 2: ataque de força bruta e detecção](#stage-2-ataque-de-força-bruta-e-detecção-mitre-attck-t1110)
+- [Problemas e soluções](#problemas-e-soluções)
+
 ## Roteiro
 
 | Stage | Escopo | Status |
 |---|---|---|
-| 1 | Laboratório isolado com 3 máquinas virtuais | Montado, documentação em andamento |
+| 1 | Laboratório isolado com 3 máquinas virtuais | Concluído |
 | 2 | Wazuh SIEM + Sysmon + uma detecção comprovada (força bruta, MITRE ATT&CK T1110) | Concluído |
 | 3 | Automação de SOC (Shuffle, TheHive, VirusTotal) | Planejado |
 
@@ -166,7 +191,21 @@ O painel Threat Hunting do Wazuh agrupou as tentativas de logon falho e classifi
 
 *O Wazuh mapeou o ataque automaticamente para `wazuh.rule.mitre.technique.id: T1110` (Brute Force) e `T1078` (Valid Accounts), com as táticas Initial Access, Persistence, Privilege Escalation e Credential Access.*
 
-**Resultado:** o objetivo do Stage 2 foi alcançado — um ataque de força bruta real contra o RDP foi corretamente coletado pelo agente, processado pelo manager e exibido no dashboard, já mapeado para a técnica certa do MITRE ATT&CK, sem precisar de nenhuma regra customizada.
+**Por que isso vira T1110?** Cada falha de logon do Windows gera um Event ID 4625. Uma falha isolada é ruído normal; o que caracteriza força bruta é o *padrão*: várias 4625 contra a mesma conta, da mesma origem, num intervalo curto. A regra do Wazuh que dispara ("Logon failed - testuser") já traz o mapeamento MITRE embutido, então a técnica T1110 apareceu sem eu precisar escrever nenhuma regra customizada — a detecção veio pronta na instalação padrão.
+
+**Resultado (números):** 4 senhas testadas pelo Hydra → **7 eventos 4625** correlacionados no Wazuh → classificados automaticamente como **T1110 (Brute Force)** e **T1078 (Valid Accounts)**, com origem corretamente atribuída ao Kali (`192.168.56.102`) e alvo `windows-alvo`. Objetivo do Stage 2 alcançado: um ataque real coletado pelo agente, processado pelo manager e exibido no dashboard, já mapeado para a técnica certa.
+
+### Triagem do alerta (visão de analista)
+
+Montar a detecção é metade do trabalho de SOC; a outra metade é saber o que fazer quando o alerta chega. Como eu trataria esse alerta no dia a dia:
+
+| Pergunta | Resposta neste caso |
+|---|---|
+| **O que o alerta indica?** | Várias falhas de logon (4625) contra `testuser`, da mesma origem, em segundos — padrão clássico de força bruta (T1110). |
+| **É verdadeiro positivo?** | Sim. Origem `192.168.56.102` (Kali), não uma estação legítima; volume e cadência não condizem com erro de digitação de usuário. |
+| **O ataque teve sucesso?** | Verificar se houve um **4624 (logon bem-sucedido)** de `testuser` vindo do mesmo IP logo após as falhas. Se sim, a conta foi comprometida (viraria T1078 confirmado). |
+| **Qual seria a resposta?** | Bloquear o IP de origem no firewall, desabilitar/resetar a conta `testuser`, e checar logs de outros hosts para o mesmo IP (sinal de movimento lateral). |
+| **Como prevenir?** | Política de bloqueio de conta após N tentativas, MFA no RDP (ou RDP atrás de VPN), e nunca expor 3389 à rede aberta. |
 
 ## Problemas e soluções
 
