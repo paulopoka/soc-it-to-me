@@ -72,17 +72,9 @@ Montar um pequeno Security Operations Center isolado, onde posso atacar uma máq
 
 Limite do teste: ele prova que as VMs não têm rota para a internet. O acesso ao computador host por essa rede não fez parte do teste (veja Problemas e soluções).
 
-**Windows**
+![Ping do Kali confirmando isolamento](images/ping-kali.png)
 
-![Windows](images/ping-windows.png)
-
-**Kali**
-
-![Kali](images/ping-kali.png)
-
-**Ubuntu**
-
-![Ubuntu](images/ping-ubuntu.png)
+*Resultado idêntico (4/4 recebidos, sem rota para a internet) nas três VMs; aqui o print do Kali como exemplo.*
 
 ## Stage 2: servidor Wazuh
 
@@ -121,8 +113,6 @@ O token de inscrição é criado no dashboard (validade padrão: 1 dia) e não f
 
 *O Overview agora mostra "1 of 1 agents active". Os primeiros painéis já se preenchem com dados do Windows (avaliação de configuração, monitoramento de integridade de arquivos).*
 
-![Serviço do agente Wazuh iniciado](images/agente-windows-iniciado.png)
-
 ## Stage 2: Sysmon
 
 O Sysmon acrescenta aos logs do Windows eventos detalhados de processos, rede e DNS. Instalei com a configuração da comunidade do SwiftOnSecurity, entregue do mesmo jeito que o agente (host, `scp`, `http.server`, Windows).
@@ -145,12 +135,6 @@ Por padrão o agente Wazuh lê só os canais Application, Security e System, ent
 ![Achados do Sysmon](images/wazuh-sysmon-findings.png)
 
 ![Principais regras e técnicas MITRE](images/wazuh-sysmon-regras-mitre.png)
-
-### Fluxo dos dados
-
-![Fluxo de dados do Wazuh](images/wazuh-fluxo.png)
-
-*O agente envia os eventos ao manager, que aplica as regras; o indexer guarda e o dashboard mostra.*
 
 ## Stage 2: ataque de força bruta e detecção (MITRE ATT&CK T1110)
 
@@ -215,7 +199,8 @@ Montar a detecção é metade do trabalho de SOC; a outra metade é saber o que 
 | Stage 2: o computador host não alcançava a VM Ubuntu pela rede host-only | Driver da rede host-only do VirtualBox corrompido no Windows | Reinstalei o VirtualBox e recriei o adaptador host-only (investigação completa abaixo) |
 | O `ssh` recusou a conexão após reiniciar | O serviço SSH não estava rodando (o Ubuntu o inicia sob demanda) | `sudo systemctl enable --now ssh` |
 
-### Investigação: o host não alcançava as VMs
+<details>
+<summary><strong>Investigação completa: o host não alcançava as VMs</strong> (clique para expandir — 10 hipóteses testadas em ordem)</summary>
 
 **Sintoma.** No Windows host, `ping 192.168.56.101` e `ssh` para a VM Ubuntu davam timeout e, depois, "host de destino inacessível". Na VM, `ping 192.168.56.1` (o host) tinha 100% de perda. As VMs continuavam se alcançando, e a placa NAT da VM chegava à internet.
 
@@ -239,6 +224,8 @@ Montar a detecção é metade do trabalho de SOC; a outra metade é saber o que 
 **Solução.** Desinstalei o VirtualBox, reiniciei, reinstalei com "VirtualBox Host-Only Networking" marcado, recriei o adaptador host-only com 192.168.56.1/24 e religuei o Adaptador 1 das três VMs. Resultado: `ping 192.168.56.101` a partir do host, 4/4 respostas. As VMs e os discos não foram afetados.
 
 **Contorno usado durante a investigação.** Redirecionamento de porta NAT na segunda placa da VM Ubuntu: `127.0.0.1:2222` do host para a porta 22 (SSH) e `127.0.0.1:8443` para a porta 443 (dashboard do Wazuh). Não é mais necessário.
+
+</details>
 
 ### Decisão de rede
 
