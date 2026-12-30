@@ -19,6 +19,7 @@ Build a small, isolated Security Operations Center lab where I can attack a mach
 - **MITRE ATT&CK:** mapping real telemetry to techniques (T1110 Brute Force, T1078 Valid Accounts).
 - **Network security:** segmentation and isolation of the environment (host-only network, no internet).
 - **Attack simulation:** reconnaissance with Nmap and brute force with Hydra against RDP.
+- **Python for log analysis:** script that parses the Wazuh export and counts targeted accounts.
 - **Methodical troubleshooting:** layer-by-layer network diagnosis (see [Investigation](#investigation-host-could-not-reach-the-vms)).
 
 ## Table of contents
@@ -178,6 +179,18 @@ Wazuh's Threat Hunting module grouped the failed logon attempts and automaticall
 **Why does this become T1110?** Each failed Windows logon generates an Event ID 4625. A single failure is normal noise; what defines brute force is the *pattern*: several 4625s against the same account, from the same source, in a short window. The Wazuh rule that fires ("Logon failed - testuser") already carries the MITRE mapping, so technique T1110 showed up without me writing any custom rule — the detection came out of the box in the default installation.
 
 **Result (numbers):** 4 passwords tried by Hydra → **7 correlated 4625 events** in Wazuh → automatically classified as **T1110 (Brute Force)** and **T1078 (Valid Accounts)**, with the source correctly attributed to Kali (`192.168.56.102`) and target `windows-alvo`. Stage 2 goal reached: a real attack collected by the agent, processed by the manager and shown on the dashboard, already mapped to the right technique.
+
+### Analyzing the logs with Python
+
+To avoid relying only on the dashboard, I wrote a script that reads the Wazuh export and counts which accounts were targeted by failed logons (Event ID 4625). The code is in [`scripts/analisa_logs.py`](scripts/analisa_logs.py) and the sample export in [`scripts/export.csv`](scripts/export.csv).
+
+```
+python analisa_logs.py export.csv
+```
+
+![Python script counting attempts per account](images/analise-python-logs.png)
+
+*The result matches the dashboard: 7 attempts against `testuser`. The script also reads JSON and plain text, and supports `--por-ip` (source) and `--min N` (filter).*
 
 ### Alert triage (analyst view)
 

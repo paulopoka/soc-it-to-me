@@ -19,6 +19,7 @@ Montar um pequeno Security Operations Center isolado, onde posso atacar uma máq
 - **MITRE ATT&CK:** mapeamento de telemetria real a técnicas (T1110 Brute Force, T1078 Valid Accounts).
 - **Segurança de rede:** segmentação e isolamento do ambiente (rede host-only, sem internet).
 - **Simulação de ataque:** reconhecimento com Nmap e força bruta com Hydra contra RDP.
+- **Python para análise de logs:** script que lê o export do Wazuh e conta as contas atacadas.
 - **Troubleshooting metódico:** diagnóstico de rede camada por camada (ver [Investigação](#investigação-o-host-não-alcançava-as-vms)).
 
 ## Índice
@@ -178,6 +179,18 @@ O painel Threat Hunting do Wazuh agrupou as tentativas de logon falho e classifi
 **Por que isso vira T1110?** Cada falha de logon do Windows gera um Event ID 4625. Uma falha isolada é ruído normal; o que caracteriza força bruta é o *padrão*: várias 4625 contra a mesma conta, da mesma origem, num intervalo curto. A regra do Wazuh que dispara ("Logon failed - testuser") já traz o mapeamento MITRE embutido, então a técnica T1110 apareceu sem eu precisar escrever nenhuma regra customizada — a detecção veio pronta na instalação padrão.
 
 **Resultado (números):** 4 senhas testadas pelo Hydra → **7 eventos 4625** correlacionados no Wazuh → classificados automaticamente como **T1110 (Brute Force)** e **T1078 (Valid Accounts)**, com origem corretamente atribuída ao Kali (`192.168.56.102`) e alvo `windows-alvo`. Objetivo do Stage 2 alcançado: um ataque real coletado pelo agente, processado pelo manager e exibido no dashboard, já mapeado para a técnica certa.
+
+### Analisando os logs com Python
+
+Para não depender só do dashboard, escrevi um script que lê o export do Wazuh e conta quais contas foram alvo de logon falho (Event ID 4625). O código está em [`scripts/analisa_logs.py`](scripts/analisa_logs.py) e o export de exemplo em [`scripts/export.csv`](scripts/export.csv).
+
+```
+python analisa_logs.py export.csv
+```
+
+![Script Python contando as tentativas por conta](images/analise-python-logs.png)
+
+*O resultado bate com o dashboard: 7 tentativas contra `testuser`. O script também lê JSON e texto livre e aceita `--por-ip` (origem) e `--min N` (filtro).*
 
 ### Triagem do alerta (visão de analista)
 
