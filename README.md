@@ -4,7 +4,7 @@
 
 SOC home lab: brute-force detection with Wazuh.
 
-> **Status:** Stage 1 (isolated lab) done. Stage 2 in progress: Wazuh server, Windows agent and Sysmon are working and sending events. The Hydra attack and the brute-force detection are next. Stage 3 is not started.
+> **Status:** Stage 1 (isolated lab) done. Stage 2 done: Wazuh server, Windows agent, Sysmon, a Hydra brute-force attack and confirmed detection (MITRE ATT&CK T1110). Stage 3 is not started.
 
 ## Goal
 
@@ -15,7 +15,7 @@ Build a small, isolated Security Operations Center lab where I can attack a mach
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Isolated lab with 3 virtual machines | Built, documentation in progress |
-| 2 | Wazuh SIEM + Sysmon + one proven detection (brute force, MITRE ATT&CK T1110) | In progress: server, agent and Sysmon working; attack and detection next |
+| 2 | Wazuh SIEM + Sysmon + one proven detection (brute force, MITRE ATT&CK T1110) | Done |
 | 3 | SOC automation (Shuffle, TheHive, VirusTotal) | Planned |
 
 ## Architecture
@@ -125,7 +125,48 @@ The Wazuh agent only reads the Application, Security and System channels by defa
 
 ![Wazuh data flow](images/wazuh-fluxo.png)
 
-*Labels in Portuguese. The agent sends events to the manager, which applies rules; the indexer stores them and the dashboard shows them. The dashed arrow (attack) is the next step.*
+*Labels in Portuguese. The agent sends events to the manager, which applies rules; the indexer stores them and the dashboard shows them.*
+
+## Stage 2: brute-force attack and detection (MITRE ATT&CK T1110)
+
+With the server, the agent and Sysmon all working, the final step of Stage 2 was to run a real attack against the Windows VM and confirm Wazuh detects and classifies it correctly.
+
+**1. Target setup (Windows):**
+
+- Created an isolated test account, used only as the attack target (so the real account was never at risk): `net user testuser Teste@123 /add`.
+- Confirmed Remote Desktop (RDP, port 3389) was already enabled in Settings → System → Remote Desktop.
+
+![Test account created](images/ataque-usuario-teste.png)
+
+![RDP enabled](images/ataque-rdp-habilitado.png)
+
+**2. Recon (Kali):**
+
+- `nmap -n -p 3389 192.168.56.103` confirmed port 3389 open on the target (`-n` skips DNS resolution to avoid a Nmap bug in this environment).
+
+**3. Brute-force attack (Kali):**
+
+- Built a small wordlist with `echo -e "123456\nsenha123\nTeste@123\nadmin123" > ~/senhas.txt`.
+- Launched the attack with Hydra: `hydra -l testuser -P ~/senhas.txt rdp://192.168.56.103 -V`.
+- Hydra found the correct password (`Teste@123`) and generated several logon attempts against the `testuser` account, all from the Kali IP (`192.168.56.102`).
+
+**4. Detection in Wazuh (MITRE ATT&CK technique T1110 — Brute Force):**
+
+Wazuh's Threat Hunting module grouped the failed logon attempts and automatically classified the pattern as brute force:
+
+![Brute-force events detected](images/wazuh-brute-force-eventos.png)
+
+*7 events from the "Logon failed - testuser" rule, all from agent `windows-alvo`.*
+
+![Event detail](images/wazuh-brute-force-evento-detalhe.png)
+
+*Detail of one event: `event.code: 4625` (Windows failed logon), `source.ip: 192.168.56.102` (the Kali box), `related.user: testuser`.*
+
+![MITRE ATT&CK classification](images/wazuh-brute-force-mitre.png)
+
+*Wazuh automatically mapped the attack to `wazuh.rule.mitre.technique.id: T1110` (Brute Force) and `T1078` (Valid Accounts), with the Initial Access, Persistence, Privilege Escalation and Credential Access tactics.*
+
+**Result:** the Stage 2 goal was reached — a real RDP brute-force attack was correctly collected by the agent, processed by the manager, and shown on the dashboard, already mapped to the right MITRE ATT&CK technique, with no custom rule needed.
 
 ## Problems and fixes
 

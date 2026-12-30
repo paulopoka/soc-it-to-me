@@ -4,7 +4,7 @@
 
 Laboratório de SOC em casa: detecção de força bruta com Wazuh.
 
-> **Status:** Stage 1 (laboratório isolado) concluído. Stage 2 em andamento: servidor Wazuh, agente do Windows e Sysmon funcionando e enviando eventos. O ataque com Hydra e a detecção de força bruta são os próximos passos. O Stage 3 não foi iniciado.
+> **Status:** Stage 1 (laboratório isolado) concluído. Stage 2 concluído: servidor Wazuh, agente do Windows, Sysmon, ataque de força bruta com Hydra e detecção confirmada (MITRE ATT&CK T1110). O Stage 3 não foi iniciado.
 
 ## Objetivo
 
@@ -15,7 +15,7 @@ Montar um pequeno Security Operations Center isolado, onde posso atacar uma máq
 | Stage | Escopo | Status |
 |---|---|---|
 | 1 | Laboratório isolado com 3 máquinas virtuais | Montado, documentação em andamento |
-| 2 | Wazuh SIEM + Sysmon + uma detecção comprovada (força bruta, MITRE ATT&CK T1110) | Em andamento: servidor, agente e Sysmon funcionando; ataque e detecção a seguir |
+| 2 | Wazuh SIEM + Sysmon + uma detecção comprovada (força bruta, MITRE ATT&CK T1110) | Concluído |
 | 3 | Automação de SOC (Shuffle, TheHive, VirusTotal) | Planejado |
 
 ## Arquitetura
@@ -125,7 +125,48 @@ Por padrão o agente Wazuh lê só os canais Application, Security e System, ent
 
 ![Fluxo de dados do Wazuh](images/wazuh-fluxo.png)
 
-*O agente envia os eventos ao manager, que aplica as regras; o indexer guarda e o dashboard mostra. A seta tracejada (ataque) é o próximo passo.*
+*O agente envia os eventos ao manager, que aplica as regras; o indexer guarda e o dashboard mostra.*
+
+## Stage 2: ataque de força bruta e detecção (MITRE ATT&CK T1110)
+
+Com o servidor, o agente e o Sysmon funcionando, o passo final do Stage 2 foi gerar um ataque real contra o Windows e confirmar que o Wazuh detecta e classifica corretamente.
+
+**1. Preparação do alvo (Windows):**
+
+- Criada uma conta de teste isolada, só para ser atacada (evita arriscar a conta real): `net user testuser Teste@123 /add`.
+- Confirmado que o Remote Desktop (RDP, porta 3389) já estava habilitado em Configurações → Sistema → Área de Trabalho Remota.
+
+![Conta de teste criada](images/ataque-usuario-teste.png)
+
+![RDP habilitado](images/ataque-rdp-habilitado.png)
+
+**2. Reconhecimento (Kali):**
+
+- `nmap -n -p 3389 192.168.56.103` confirmou a porta 3389 aberta no alvo (o `-n` evita um bug do Nmap com resolução de DNS nesse ambiente).
+
+**3. Ataque de força bruta (Kali):**
+
+- Wordlist simples criada com `echo -e "123456\nsenha123\nTeste@123\nadmin123" > ~/senhas.txt`.
+- Ataque disparado com Hydra: `hydra -l testuser -P ~/senhas.txt rdp://192.168.56.103 -V`.
+- O Hydra encontrou a senha correta (`Teste@123`) e gerou várias tentativas de logon contra a conta `testuser`, todas vindas do IP do Kali (`192.168.56.102`).
+
+**4. Detecção no Wazuh (técnica MITRE ATT&CK T1110 — Brute Force):**
+
+O painel Threat Hunting do Wazuh agrupou as tentativas de logon falho e classificou o padrão automaticamente como força bruta:
+
+![Eventos de força bruta detectados](images/wazuh-brute-force-eventos.png)
+
+*7 eventos da regra "Logon failed - testuser", todos do agente `windows-alvo`.*
+
+![Detalhe de um evento](images/wazuh-brute-force-evento-detalhe.png)
+
+*Detalhe de um dos eventos: `event.code: 4625` (logon falho do Windows), `source.ip: 192.168.56.102` (o Kali), `related.user: testuser`.*
+
+![Classificação MITRE ATT&CK](images/wazuh-brute-force-mitre.png)
+
+*O Wazuh mapeou o ataque automaticamente para `wazuh.rule.mitre.technique.id: T1110` (Brute Force) e `T1078` (Valid Accounts), com as táticas Initial Access, Persistence, Privilege Escalation e Credential Access.*
+
+**Resultado:** o objetivo do Stage 2 foi alcançado — um ataque de força bruta real contra o RDP foi corretamente coletado pelo agente, processado pelo manager e exibido no dashboard, já mapeado para a técnica certa do MITRE ATT&CK, sem precisar de nenhuma regra customizada.
 
 ## Problemas e soluções
 
