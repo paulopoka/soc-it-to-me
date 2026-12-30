@@ -1,0 +1,8 @@
+@timestamp,wazuh.agent.name,wazuh.integration.category,wazuh.integration.name,wazuh.rule.title,wazuh.rule.level
+"Dec 30, 2026 @ 13:52:24.071840320",windows-alvo,system-activity,windows,Logon failed - testuser,low
+"Dec 30, 2026 @ 13:50:23.290393597",windows-alvo,system-activity,windows,Logon failed - testuser,low
+"Dec 30, 2026 @ 13:48:02.782313437",windows-alvo,system-activity,windows,Logon failed - testuser,low
+"Dec 30, 2026 @ 13:45:30.854279858",windows-alvo,system-activity,windows,Logon failed - testuser,low
+"Dec 30, 2026 @ 13:45:30.854278017",windows-alvo,system-activity,windows,Logon failed - testuser,low
+"Dec 30, 2026 @ 13:45:30.854208659",windows-alvo,system-activity,windows,Logon failed - testuser,low
+"Dec 30, 2026 @ 13:45:30.854001264",windows-alvo,system-activity,windows,Logon failed - testuser,low
